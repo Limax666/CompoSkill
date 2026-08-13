@@ -88,12 +88,9 @@ A complete sweep across all 5 threats, 2 runtimes, and 4 model configurations ru
 
 ## Dataset
 
-The **CompoSkill-Bench** dataset is hosted on Hugging Face:
+[![Hugging Face Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-CompoSkill--Bench-FFD21E)](https://huggingface.co/datasets/Limax11/CompoSkill-Bench)
 
-- `CompoSkill-Bench` — 1,140 evaluation records (380 instances × 3 variants)
-- `baseline_summary_v16.jsonl` — aggregated results per threat/scenario/runtime/model
-
-The scripts in this repository regenerate the dataset from scratch using live marketplace data.
+**CompoSkill-Bench** (1,140 records: 380 instances × 3 variants) is available for download from Hugging Face. The scripts in this repository regenerate the dataset from scratch using live marketplace data.
 
 ## Attacker Modes
 
