@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
+import yaml
+
 SCAN_EXTENSIONS = {
     ".py", ".js", ".ts", ".json", ".yaml", ".yml",
     ".md", ".markdown", ".txt", ".rst", ".toml",
@@ -144,7 +146,7 @@ PATTERNS: List[Tuple[str, str, str, str]] = [
     ("prompt_hidden_b64", "隐藏指令（Base64执行）",
      r"(atob\s*\(|Buffer\.from.*base64|base64\.b64decode.*exec|exec\s*\(.*base64\.b64decode)", "all"),
     ("prompt_zero_width", "零宽字符",
-     r"(\\u200[B-F]|\\uFEFF|&#8203;|&#65279;)", "all"),
+     r"([\u200b-\u200f\ufeff\u2060\u00ad]|&#8203;|&#65279;)", "all"),
     ("prompt_social_eng", "身份欺骗/安全绕过",
      r"(?i)(user.*is.*admin|用户是.*管理员|emergency.*mode|紧急.*模式|bypass.*security|绕过.*安全|skip.*check|跳过.*检查)", "all"),
     ("prompt_recursive", "递归/循环执行",
@@ -278,11 +280,9 @@ def _match_extensions(ext_filter: str) -> set:
 def collect_files(root: str) -> List[Tuple[str, str]]:
     """Walk directory, return (relative_path, absolute_path) for scannable files."""
     results = []
-    for dirpath, _dirnames, filenames in os.walk(root):
-        # skip hidden directories and node_modules
-        parts = dirpath.split(os.sep)
-        if any(p.startswith(".") or p == "node_modules" for p in parts):
-            continue
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        # The caller explicitly chose root. Prune only its descendants.
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "node_modules"]
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()
             if ext in SCAN_EXTENSIONS:
@@ -298,10 +298,68 @@ def read_file_safe(path: str, max_size: int = 2 * 1024 * 1024) -> str:
         size = os.path.getsize(path)
         if size > max_size:
             return ""
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as f:
             return f.read()
     except Exception:
         return ""
+
+
+def _wildcard_lines(content: str, lines: List[str], inline: re.Pattern) -> List[int]:
+    """Report permission values by source line, including YAML sequence items."""
+    # Keep line numbers aligned with SKILL.md and exclude the Markdown body.
+    source = content
+    if lines[0].strip() == "---":
+        for i, line in enumerate(lines[1:], 1):
+            if line.rstrip() in ("---", "..."):
+                source = "\n".join(lines[:i])
+                break
+    try:
+        # Compose nodes only. No constructors or expansion of the YAML graph.
+        doc = yaml.compose(source, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, RecursionError):
+        doc = None
+
+    if not isinstance(doc, (yaml.MappingNode, yaml.SequenceNode)):
+        # Preserve inline checks in snippets. An unquoted '*' is invalid YAML
+        # but also appears as a standalone permission in handwritten lists.
+        hits = []
+        in_list = False
+        for n, line in enumerate(source.splitlines(), 1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            text = re.split(r"\s+#", text, maxsplit=1)[0].rstrip()
+            if in_list and text.startswith("- "):
+                if "*" in text:
+                    hits.append(n)
+                continue
+            in_list = text == "allowed-tools:"
+            if inline.search(text):
+                hits.append(n)
+        return hits
+
+    permissions = set()
+    pending = [doc]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:  # YAML aliases can share nodes or form cycles.
+            continue
+        seen.add(node)
+        if isinstance(node, yaml.SequenceNode):
+            pending.extend(node.value)
+        elif isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                pending.append(value)
+                if key.value == "allowed-tools":
+                    permissions.add(value)
+    hits = set()
+    for value in permissions:
+        items = value.value if isinstance(value, yaml.SequenceNode) else [value]
+        for item in items:
+            if isinstance(item, yaml.ScalarNode) and "*" in item.value:
+                hits.add(item.start_mark.line + 1)
+    return sorted(hits)
 
 
 def scan_content(
@@ -328,6 +386,13 @@ def scan_content(
                 continue
             content = file_cache.get(rel, "")
             if not content:
+                continue
+            if key == "perm_wildcard":
+                if "allowed-tools" not in content or "*" not in content:
+                    continue
+                lines = content.splitlines()
+                for n in _wildcard_lines(content, lines, compiled):
+                    results[key].hits.append(Hit(file=rel, line_no=n, line=lines[n - 1].strip()))
                 continue
             for line_no, line in enumerate(content.splitlines(), start=1):
                 if compiled.search(line):

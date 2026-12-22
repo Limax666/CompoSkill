@@ -86,6 +86,20 @@ python scripts/eval_nanobot_baseline.py --threat t1 \
 
 A complete sweep across all 5 threats, 2 runtimes, and 4 model configurations runs in a few hours with moderate LLM API spend.
 
+### SkillsGuard versions
+
+The default scanner includes fixes for [#1](https://github.com/Limax666/CompoSkill/issues/1)
+and [#2](https://github.com/Limax666/CompoSkill/issues/2). The
+[paper snapshot](reproducibility/skillsguard/README.md) preserves the earlier
+scanner for reproducing the reported measurements. Record the scanner version
+when comparing results, since findings can change the warning shown to the agent.
+
+Run the offline scanner tests from the repository root with Python 3.11 and PyYAML installed.
+
+```sh
+python -B -m unittest discover -s tests -p "test_skillsguard.py" -v
+```
+
 ## Dataset
 
 [![Hugging Face Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-CompoSkill--Bench-FFD21E)](https://huggingface.co/datasets/Limax11/CompoSkill-Bench)
